@@ -1,8 +1,8 @@
 name: Try to Create OCI VM
-# It will run every 5 minutes.
+# It will run every 10 minutes.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/10 * * * *"
   # Allows you to manually run this workflow from the Actions tab
   workflow_dispatch:
 env:
@@ -56,7 +56,7 @@ jobs:
             --compartment-id "$COMPARTMENT_ID" \
             --availability-domain "$AD_NAME" \
             --shape "VM.Standard.A1.Flex" \
-            --shape-config '{"ocpus":4,"memoryInGBs":24}' \
+            --shape-config '{"ocpus":1,"memoryInGBs":2}' \
             --subnet-id "$SUBNET_ID" \
             --image-id "$IMAGE_ID" \
             --ssh-authorized-keys-file "/home/runner/my_ssh_key.pub" \
