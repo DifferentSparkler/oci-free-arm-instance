@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 env:
   COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID }}
-  IMAGE_ID: "ocid1.image.oc1.ap-singapore-1.aaaaaaaa5a3xwkk5vaichk47fms2uzvsqeriats2uorf6kwgq3l3nwrbhipa"
+  IMAGE_ID: "ocid1.image.oc1.ap-tokyo-1.aaaaaaaaxex4qrqlzz734676zrt7zdnozgigxryfswphte2dyypajf24ec5a"
   SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
   AD_NAME: "iJGm:AP-TOKYO-1-AD-1"
   OCI_CLI_REGION: "ap-tokyo-1"
