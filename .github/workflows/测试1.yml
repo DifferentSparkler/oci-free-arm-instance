@@ -1,4 +1,4 @@
-name: Try to Create OCI VM
+name: 测试1
 on:
   schedule:
     - cron: "*/10 * * * *"
