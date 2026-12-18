@@ -63,6 +63,8 @@ jobs:
             --display-name "coolify-vm" \
             --boot-volume-size-in-gbs 50 2>&1 || true)
 
+          printf '%s' "$OCI_OUTPUT" > oci_raw_output.txt
+
           if echo "$OCI_OUTPUT" | grep -q '"lifecycle-state": "PROVISIONING"'; then
             echo "success=true" >> $GITHUB_OUTPUT
             exit 0
@@ -77,14 +79,13 @@ jobs:
           TS=$(date -u +%Y%m%d-%H%M%S)
           STATUS="${{ steps.create_vm.outputs.success == 'true' && 'SUCCESS' || 'FAILED' }}"
           LOGFILE="oci-log-${TS}-${STATUS}.json"
-          cat > "$LOGFILE" <<EOF
-          {
-            "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "run_id": "${{ github.run_id }}",
-            "status": "$STATUS",
-            "output": $(printf '%s' "${{ steps.create_vm.outputs.log_data }}" | jq -Rs .)
-          }
-          EOF
+          jq -n \
+            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run "${{ github.run_id }}" \
+            --arg status "$STATUS" \
+            --rawfile output oci_raw_output.txt \
+            '{timestamp: $ts, run_id: $run, status: $status, output: $output}' \
+            > "$LOGFILE"
           echo "LOGFILE=$LOGFILE" >> $GITHUB_ENV
           echo "Saved $LOGFILE"
 
@@ -95,4 +96,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add "$LOGFILE"
           git diff --cached --quiet || git commit -m "chore: add $LOGFILE"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push
