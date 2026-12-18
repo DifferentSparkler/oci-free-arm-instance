@@ -43,21 +43,37 @@ jobs:
           mkdir -p ~/.oci
           echo "${{ secrets.OCI_CLI_KEY_CONTENT }}" > ~/.oci/oci_api_key.pem
           chmod 600 ~/.oci/oci_api_key.pem
-          echo "[DEFAULT]" > ~/.oci/config
-          echo "user=${{ secrets.OCI_CLI_USER }}" >> ~/.oci/config
-          echo "tenancy=${{ secrets.OCI_CLI_TENANCY }}" >> ~/.oci/config
-          echo "fingerprint=${{ secrets.OCI_CLI_FINGERPRINT }}" >> ~/.oci/config
-          echo "key_file=~/.oci/oci_api_key.pem" >> ~/.oci/config
-          echo "region=${{ env.OCI_CLI_REGION }}" >> ~/.oci/config
-          echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
+
+          clean() { printf '%s' "$1" | tr -d '\r\n'; }
+
+          echo "===== DEBUG SECRET LENGTHS ====="
+          check_secret() {
+            local name="$1" val="$2"
+            local len=${#val}
+            local nl=$(printf '%s' "$val" | tr -cd '\n' | wc -c)
+            echo "$name: length=$len newlines=$nl"
+          }
+          check_secret "OCI_CLI_USER" "${{ secrets.OCI_CLI_USER }}"
+          check_secret "OCI_CLI_TENANCY" "${{ secrets.OCI_CLI_TENANCY }}"
+          check_secret "OCI_CLI_FINGERPRINT" "${{ secrets.OCI_CLI_FINGERPRINT }}"
+          check_secret "OCI_COMPARTMENT_ID" "${{ secrets.OCI_COMPARTMENT_ID }}"
+          check_secret "OCI_SUBNET_ID" "${{ secrets.OCI_SUBNET_ID }}"
+          echo "===== DEBUG SECRET LENGTHS END ====="
+
+          {
+            echo "[DEFAULT]"
+            echo "user=$(clean "${{ secrets.OCI_CLI_USER }}")"
+            echo "tenancy=$(clean "${{ secrets.OCI_CLI_TENANCY }}")"
+            echo "fingerprint=$(clean "${{ secrets.OCI_CLI_FINGERPRINT }}")"
+            echo "key_file=~/.oci/oci_api_key.pem"
+            echo "region=${{ env.OCI_CLI_REGION }}"
+          } > ~/.oci/config
 
           echo "===== DEBUG CONFIG START ====="
           cat -A ~/.oci/config
           echo "===== DEBUG CONFIG END ====="
-          echo "===== DEBUG USER SECRET ====="
-          printf '%s' "${{ secrets.OCI_CLI_USER }}" | cat -A
-          echo ""
-          echo "===== DEBUG END ====="
+
+          echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
 
           OCI_OUTPUT=$(oci compute instance launch \
             --compartment-id "$COMPARTMENT_ID" \
