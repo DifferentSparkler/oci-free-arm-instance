@@ -46,20 +46,6 @@ jobs:
 
           clean() { printf '%s' "$1" | tr -d '\r\n'; }
 
-          echo "===== DEBUG SECRET LENGTHS ====="
-          check_secret() {
-            local name="$1" val="$2"
-            local len=${#val}
-            local nl=$(printf '%s' "$val" | tr -cd '\n' | wc -c)
-            echo "$name: length=$len newlines=$nl"
-          }
-          check_secret "OCI_CLI_USER" "${{ secrets.OCI_CLI_USER }}"
-          check_secret "OCI_CLI_TENANCY" "${{ secrets.OCI_CLI_TENANCY }}"
-          check_secret "OCI_CLI_FINGERPRINT" "${{ secrets.OCI_CLI_FINGERPRINT }}"
-          check_secret "OCI_COMPARTMENT_ID" "${{ secrets.OCI_COMPARTMENT_ID }}"
-          check_secret "OCI_SUBNET_ID" "${{ secrets.OCI_SUBNET_ID }}"
-          echo "===== DEBUG SECRET LENGTHS END ====="
-
           {
             echo "[DEFAULT]"
             echo "user=$(clean "${{ secrets.OCI_CLI_USER }}")"
@@ -69,11 +55,29 @@ jobs:
             echo "region=${{ env.OCI_CLI_REGION }}"
           } > ~/.oci/config
 
-          echo "===== DEBUG CONFIG START ====="
-          cat -A ~/.oci/config
-          echo "===== DEBUG CONFIG END ====="
-
           echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
+
+          echo "===== DIAG START ====="
+          echo "TENANCY: $OCI_CLI_TENANCY"
+          echo "COMPARTMENT: $COMPARTMENT_ID"
+          echo "SUBNET: $SUBNET_ID"
+          echo "AD_NAME: $AD_NAME"
+          echo "IMAGE_ID: $IMAGE_ID"
+
+          echo "--- compartment get ---"
+          oci iam compartment get --compartment-id "$COMPARTMENT_ID" \
+            --query 'data.{name:name,state:state}' 2>&1 || true
+
+          echo "--- subnet get ---"
+          oci network subnet get --subnet-id "$SUBNET_ID" \
+            --query 'data.{cidr:cidrBlock,ad:availabilityDomain,vcn:vcnId}' 2>&1 || true
+
+          echo "--- instance list ---"
+          oci compute instance list --compartment-id "$COMPARTMENT_ID" --limit 1 2>&1 || true
+
+          echo "--- availability domain list ---"
+          oci iam availability-domain list --query 'data[].name' 2>&1 || true
+          echo "===== DIAG END ====="
 
           OCI_OUTPUT=$(oci compute instance launch \
             --compartment-id "$COMPARTMENT_ID" \
