@@ -1,167 +1,190 @@
-# OCI Always Free Arm (A1.Flex) VM Creator
+OCI Always Free Arm (A1.Flex) 虚拟机创建器
+尝试创建 OCI 虚拟机
 
-[![Try to Create OCI VM](https://github.com/heykapil/oci-free-arm-instance/actions/workflows/create-vm.yml/badge.svg)](https://github.com/heykapil/oci-free-arm-instance/actions/workflows/create-vm.yml)
+本仓库包含一个 GitHub Actions 工作流，它会自动尝试在你的 Oracle Cloud Infrastructure（OCI）账户中开通一台"Always Free"的 VM.Standard.A1.Flex（Arm）计算实例。
 
-This repository contains a GitHub Actions workflow that automatically tries to provision an "Always Free" `VM.Standard.A1.Flex` (Arm) compute instance in your Oracle Cloud Infrastructure (OCI) account.
+之所以需要这样做，是因为"Always Free" Arm 实例是非常热门的资源，经常因需求过高而不可用，导致出现 Out of host capacity.（主机容量不足）错误。你可以尝试升级到按需付费（Pay As You Go）套餐，这样拿到可用实例的概率会高很多。但请务必保持在免费额度之内，并经常检查你的费用。
 
-This is necessary because the "Always Free" Arm instances are a popular resource and are often unavailable due to high demand, resulting in an `"Out of host capacity."` error. You can try to upgrade to `pay as you go` plan which has a very good chance of getting available instance. Be sure to remain in free limits and check your costs frequently.
+功能特性
+全自动：完全在 GitHub Actions 内运行。你不需要在本地机器上运行任何东西。
 
-## Features
+持久化：工作流按 10 分钟的计划定时运行，持续重试，直到成功开通你的虚拟机。
 
-* **Fully Automated:** Runs entirely within GitHub Actions. You don't need to run anything on your local machine.
-* **Persistent:** The workflow runs on a 10-minute schedule, continuously retrying until it successfully provisions your VM.
-* **Secure:** All sensitive credentials, keys, and IDs are stored in encrypted GitHub Secrets. The repository itself contains no private information and is safe to be public.
-* **Fast:** Uses GitHub's caching to store the `oci-cli` installation, so subsequent runs are much faster.
-* **Informative:** Sends detailed notifications to a Discord channel on every attempt, showing the full success or error log (e.g., "Out of host capacity").
+安全：所有敏感凭证、密钥和 ID 都存储在加密的 GitHub Secrets 中。仓库本身不包含任何私人信息，可以安全地设为公开。
 
----
+快速：利用 GitHub 的缓存来存储 oci-cli 的安装，因此后续运行会快很多。
 
-## How to Use
+信息丰富：每次尝试都会向 Discord 频道发送详细通知，展示完整的成功或错误日志（例如 "Out of host capacity"）。
 
-To use this, you need to **Fork** this repository and set up your OCI credentials as GitHub Secrets.
+使用方法
+要使用本项目，你需要 Fork 本仓库，并将你的 OCI 凭证设置为 GitHub Secrets。
 
-### Prerequisites
+前提条件
+一个 Oracle Cloud Infrastructure（OCI）"Always Free"账户。
 
-* An Oracle Cloud Infrastructure (OCI) "Always Free" account.
-* A GitHub account.
-* A Discord server/channel to receive notifications.
+一个 GitHub 账户。
 
----
+一个用于接收通知的 Discord 服务器/频道。
 
-## Step 1: Fork This Repository
+第 1 步：Fork 本仓库
+点击本页面右上角的 "Fork" 按钮。这会在你自己的 GitHub 账户中创建本仓库的副本。以下所有步骤都在你的 fork 上进行。
 
-Click the **"Fork"** button at the top-right of this page. This will create a copy of this repository in your own GitHub account. All the following steps will be done on **your fork**.
+第 2 步：生成你的 OCI API 凭证
+这是最详细的一步。你需要从 OCI 账户和你的电脑上收集 11 项信息。
 
-## Step 2: Generate Your OCI API Credentials
+A. 核心 ID（租户、用户、区域）
+登录你的 OCI 控制台。
 
-This is the most detailed step. You need to gather **11 pieces of information** from your OCI account and your computer.
+租户 OCID：点击你的个人资料图标（右上角）-> Tenancy: [你的租户名称]。
+复制 OCID 值。这就是你的 OCI_CLI_TENANCY。
+注意：对于"Always Free"账户，这同时也是你的 COMPARTMENT_ID。
 
-### A. Core IDs (Tenancy, User, Region)
+用户 OCID：点击你的个人资料图标 -> User Settings。
+复制 OCID 值。这就是你的 OCI_CLI_USER。
 
-1.  Log in to your OCI Console.
-2.  **Tenancy OCID:** Click your **Profile icon** (top right) -> **Tenancy: [your\_tenancy\_name]**.
-    * Copy the **OCID** value. This is your `OCI_CLI_TENANCY`.
-    * *Note: For "Always Free" accounts, this is also your `COMPARTMENT_ID`.*
-3.  **User OCID:** Click your **Profile icon** -> **User Settings**.
-    * Copy the **OCID** value. This is your `OCI_CLI_USER`.
-4.  **Region Identifier:** Look in the top-right corner of the console (e.g., "Singapore").
-    * Hover over it or click it to find the identifier (e.g., `ap-singapore-1`). This is your `OCI_CLI_REGION`.
+区域标识符：查看控制台右上角（例如 "Singapore"）。
+将鼠标悬停其上或点击它，找到标识符（例如 ap-singapore-1）。这就是你的 OCI_CLI_REGION。
 
-### B. OCI API Key (Private Key & Fingerprint)
+B. OCI API 密钥（私钥与指纹）
+在同一个 User Settings 页面，点击左侧菜单中的 "API Keys"。
 
-1.  On the same **User Settings** page, click **"API Keys"** from the left-hand menu.
-2.  Click the **"Add API Key"** button.
-3.  Select **"Generate API Key Pair"**.
-4.  Click **"Download Private Key"** and save the `oci_api_key.pem` file. **Do not lose this file.**
-5.  Click the **"Add"** button.
-6.  A "Configuration File Preview" will pop up. From this box, copy the `fingerprint` value. This is your `OCI_CLI_FINGERPRINT`.
+点击 "Add API Key" 按钮。
 
-### C. VM-Specific IDs (Subnet, Image, AD)
+选择 "Generate API Key Pair"。
 
-1.  **Subnet ID:**
-    * Go to the OCI Console menu (☰) -> **Networking** -> **Virtual Cloud Networks**.
-    * Click on your VCN (there is likely one default VCN).
-    * Click on **"Subnets"** in the left menu.
-    * Click on your public subnet (e.g., `Public Subnet ...`).
-    * Copy the **OCID** of the subnet. This is your `SUBNET_ID`.
-2.  **Availability Domain (AD) Name:**
-    * Go to the OCI Console menu (☰) -> **Compute** -> **Instances**.
-    * Click **"Create Instance"**.
-    * In the **"Placement"** section, look at the **"Availability Domain"** dropdown. You likely only have one.
-    * Copy its name *exactly* as it appears (e.g., `KClJ:AP-SINGAPORE-1-AD-1`). This is your `AD_NAME`.
-3.  **Image ID:**
-    * On the same "Create Instance" page, in the **"Image and shape"** section, click **"Change Image"**.
-    * Select **"Canonical Ubuntu"** (or another OS of your choice).
-    * Click the name of the image (e.g., "Canonical Ubuntu 22.04"). A details panel will slide out.
-    * Copy the **OCID** of the image. This is your `IMAGE_ID`.
-    * You can now cancel the "Create Instance" wizard.
-    * If you still can not find the image, check this website and choose your image and copy ocid mentioned according to region. <https://docs.oracle.com/en-us/iaas/images/>
-    * set this `IMAGE_ID` in your action env.
-4.  **OCPUs and RAM**
-    * The default settings in this action is to provision instance with 2 OCPUs and 12 GB memory.
-    * you can change this in action line 59 `--shape-config '{"ocpus":2,"memoryInGBs":12}' \`
-6. **Boot Volume and Name**
-    * The default settings in this action is to provision instance with `100`GB boot volume with name `coolify-vm`.
-    * you can change bootvolume in action line 65 `--boot-volume-size-in-gbs 100' \`
-    * you can change instance name in same command (action line 64) `--display-name "coolify-vm"`
-   
-### D. Your SSH Public Key
+点击 "Download Private Key"，保存 oci_api_key.pem 文件。不要丢失这个文件。
 
-This is the key you will use to log in to your new server.
+点击 "Add" 按钮。
 
-1.  Open a terminal on your computer.
-2.  Check if you have a key: `cat ~/.ssh/id_rsa.pub`
-3.  **If it shows a key:** Copy the entire output (it starts with `ssh-rsa...`). This is your `SSH_PUBLIC_KEY`.
-4.  **If it shows "No such file":** Run `ssh-keygen -t rsa -b 2048`. Press Enter three times to accept the defaults. Then, run `cat ~/.ssh/id_rsa.pub` again and copy the key.
+会弹出一个 "Configuration File Preview"（配置文件预览）框。从这个框中复制 fingerprint（指纹）值。这就是你的 OCI_CLI_FINGERPRINT。
 
----
+C. 虚拟机专用 ID（子网、镜像、可用域）
+子网 ID：
+进入 OCI 控制台菜单（☰）-> Networking -> Virtual Cloud Networks。
+点击你的 VCN（通常有一个默认 VCN）。
+点击左侧菜单中的 "Subnets"。
+点击你的公有子网（例如 Public Subnet ...）。
+复制子网的 OCID。这就是你的 SUBNET_ID。
 
-## Step 3: Create a Discord Webhook
+可用域（AD）名称：
+进入 OCI 控制台菜单（☰）-> Compute -> Instances。
+点击 "Create Instance"。
+在 "Placement"（放置）部分，查看 "Availability Domain"（可用域）下拉框。你很可能只有一个。
+按原样精确复制其名称（例如 KClJ:AP-SINGAPORE-1-AD-1）。这就是你的 AD_NAME。
 
-1.  Open your Discord server. Right-click on a channel name and click **"Edit Channel"**.
-2.  Go to the **"Integrations"** tab.
-3.  Click **"Webhooks"** -> **"New Webhook"**.
-4.  Give it a name (e.g., "OCI Notifier") and click **"Copy Webhook URL"**.
+镜像 ID：
+在同一个 "Create Instance" 页面，在 "Image and shape"（镜像和形状）部分，点击 "Change Image"。
+选择 "Canonical Ubuntu"（或你选择的其他操作系统）。
+点击镜像名称（例如 "Canonical Ubuntu 22.04"）。会滑出一个详情面板。
+复制镜像的 OCID。这就是你的 IMAGE_ID。
 
----
+你现在可以取消 "Create Instance" 向导了。
 
-## Step 4: Configure GitHub Secrets
+如果你仍然找不到镜像，请查看这个网站，根据区域选择你的镜像并复制其中提到的 ocid：https://docs.oracle.com/en-us/iaas/images/
+将此 IMAGE_ID 设置到你的 action 环境变量中。
 
-Go to your forked repository on GitHub.
+OCPU 和内存
+本 action 的默认设置是开通 2 OCPU 和 12 GB 内存的实例。
 
-1.  Click the **"Settings"** tab.
-2.  In the left menu, click **"Secrets and variables"** -> **"Actions"**.
-3.  Click the **"New repository secret"** button for *each* of the 11 secrets listed below.
+你可以在 action 第 59 行修改：
 
-#### **VM Secrets**
+text
+--shape-config '{"ocpus":2,"memoryInGBs":12}' \
+启动卷和名称
+本 action 的默认设置是开通 100GB 启动卷，实例名为 coolify-vm。
 
-* `OCI_COMPARTMENT_ID` (Value: Your Tenancy OCID from Step 2A)
-* `IMAGE_ID` (Value: Your Image OCID from Step 2C)
-* `OCI_SUBNET_ID` (Value: Your Subnet OCID from Step 2C)
-* `AD_NAME` (Value: Your Availability Domain name from Step 2C)
-* `SSH_PUBLIC_KEY` (Value: The `ssh-rsa...` key from Step 2D)
+你可以在 action 第 65 行修改启动卷大小：
 
-#### **Authentication Secrets**
+text
+--boot-volume-size-in-gbs 100' \
+你可以在同一命令中修改实例名称（action 第 64 行）：
 
-* `OCI_CLI_REGION` (Value: Your region from Step 2A, e.g., `ap-singapore-1`)
-* `OCI_CLI_USER` (Value: Your User OCID from Step 2A)
-* `OCI_CLI_TENANCY` (Value: Your Tenancy OCID from Step 2A)
-* `OCI_CLI_FINGERPRINT` (Value: The fingerprint from Step 2B)
-* `OCI_CLI_KEY_CONTENT` (Value: Open the `oci_api_key.pem` file you downloaded in Step 2B with a text editor. Copy the *entire contents*, from `-----BEGIN PRIVATE KEY-----` to `-----END PRIVATE KEY-----`, and paste it here.)
+text
+--display-name "coolify-vm"
+D. 你的 SSH 公钥
+这是你用来登录新服务器的密钥。
 
-#### **Notification Secret**
+在你的电脑上打开终端。
 
-* `DISCORD_WEBHOOK_URL` (Value: The URL you copied from Discord in Step 3)
+检查你是否已有密钥：cat ~/.ssh/id_rsa.pub
 
----
+如果显示了密钥：复制全部输出（以 ssh-rsa... 开头）。这就是你的 SSH_PUBLIC_KEY。
 
-## Step 5: Run the Workflow
+如果显示 "No such file"：运行 ssh-keygen -t rsa -b 2048。连按三次回车接受默认值。然后再次运行 cat ~/.ssh/id_rsa.pub 并复制密钥。
 
-You're all set! Now you just need to start the process.
+第 3 步：创建 Discord Webhook
+打开你的 Discord 服务器。右键点击某个频道名称，点击 "Edit Channel"。
 
-1.  Go to the **"Actions"** tab of your forked repository.
-2.  In the left sidebar, click on **"Try to Create OCI VM"**.
-3.  You will see a message: "This workflow has a `workflow_dispatch` event." Click the **"Run workflow"** button on the right, and then **"Run workflow"** again.
+进入 "Integrations"（集成）标签页。
 
-This will start the first run. From now on, the `schedule` will automatically run it every 10 minutes. You can check the "Actions" tab to see the logs from each run. You will also get a notification in Discord every time it tries.
+点击 "Webhooks" -> "New Webhook"。
 
----
+给它起个名字（例如 "OCI Notifier"），然后点击 "Copy Webhook URL"。
 
-## 🚨 CRITICAL: What to Do on Success
+第 4 步：配置 GitHub Secrets
+进入你在 GitHub 上 fork 的仓库。
 
-One day, you will get a **green "success"** notification in Discord. This means your VM has been created!
+点击 "Settings" 标签页。
 
-As soon as you see this, you **MUST** disable the workflow.
+在左侧菜单中，点击 "Secrets and variables" -> "Actions"。
 
-1.  Go to the **"Actions"** tab in your repository.
-2.  Click on **"Try to Create OCI VM"** in the sidebar.
-3.  Click the **three-dot (...)** menu on the right.
-4.  Click **"Disable workflow"**.
+为下面列出的 11 个 secret 逐一 点击 "New repository secret" 按钮。
 
-If you do not do this, the action will continue running every 10 minutes and will try to create *another* VM, which will just fill your logs with errors.
+虚拟机 Secrets
 
-Your VM will be provisioning in the OCI console. You can now log in using the SSH key you provided.
+OCI_COMPARTMENT_ID（值：第 2A 步中的租户 OCID）
 
-## License
+IMAGE_ID（值：第 2C 步中的镜像 OCID）
 
-This repository is available under the [MIT License](LICENSE).
+OCI_SUBNET_ID（值：第 2C 步中的子网 OCID）
+
+AD_NAME（值：第 2C 步中的可用域名称）
+
+SSH_PUBLIC_KEY（值：第 2D 步中的 ssh-rsa... 密钥）
+
+认证 Secrets
+
+OCI_CLI_REGION（值：第 2A 步中的区域，例如 ap-singapore-1）
+
+OCI_CLI_USER（值：第 2A 步中的用户 OCID）
+
+OCI_CLI_TENANCY（值：第 2A 步中的租户 OCID）
+
+OCI_CLI_FINGERPRINT（值：第 2B 步中的指纹）
+
+OCI_CLI_KEY_CONTENT（值：用文本编辑器打开第 2B 步下载的 oci_api_key.pem 文件。复制从 -----BEGIN PRIVATE KEY----- 到 -----END PRIVATE KEY----- 的全部内容，粘贴到这里。）
+
+通知 Secret
+
+DISCORD_WEBHOOK_URL（值：第 3 步中从 Discord 复制的 URL）
+
+第 5 步：运行工作流
+一切就绪！现在你只需要启动这个流程。
+
+进入你 fork 仓库的 "Actions" 标签页。
+
+在左侧边栏中，点击 "Try to Create OCI VM"。
+
+你会看到一条消息："This workflow has a workflow_dispatch event."。点击右侧的 "Run workflow" 按钮，然后再点一次 "Run workflow"。
+
+这会启动第一次运行。从现在起，计划任务会每 10 分钟自动运行一次。你可以在 "Actions" 标签页查看每次运行的日志。每次尝试你也会在 Discord 收到通知。
+
+🚨 关键：成功时该做什么
+终有一天，你会在 Discord 收到绿色的 "success"（成功）通知。这意味着你的虚拟机已经创建成功！
+
+一看到这个通知，你必须立即禁用该工作流。
+
+进入你仓库的 "Actions" 标签页。
+
+在侧边栏中点击 "Try to Create OCI VM"。
+
+点击右侧的三点（...）菜单。
+
+点击 "Disable workflow"（禁用工作流）。
+
+如果你不这样做，该 action 会继续每 10 分钟运行一次，并尝试创建另一台虚拟机，这只会让你的日志刷满错误。
+
+你的虚拟机正在 OCI 控制台中开通。你现在可以使用你提供的 SSH 密钥登录了。
+
+许可证
+本仓库基于 MIT 许可证提供。
