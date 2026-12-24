@@ -1,6 +1,0 @@
-{
-  "timestamp": "2026-12-18T08:36:16Z",
-  "run_id": "50258246640",
-  "status": "FAILED",
-  "output": "Warning: To increase security of your API key located at /home/runner/.oci/oci_api_key.pem, append an extra line with 'OCI_API_KEY' at the end. For more information, refer to https://docs.oracle.com/iaas/Content/API/Concepts/apisigningkey.htm. To suppress the warning, set the env variable SUPPRESS_LABEL_WARNING=True\nERROR: The config file at ~/.oci/config is invalid:\n\n+Config Errors+-----------+----------------------------------------------------------------------------------+\n| Key         | Error     | Hint                                                                             |\n+-------------+-----------+----------------------------------------------------------------------------------+\n| fingerprint | malformed | openssl rsa -pubout -outform DER -in <path to your private key> | openssl md5 -c |\n+-------------+-----------+----------------------------------------------------------------------------------+"
-}
