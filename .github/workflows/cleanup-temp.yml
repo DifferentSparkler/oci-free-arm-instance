@@ -1,0 +1,25 @@
+name: Cleanup temp
+on:
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Remove root FAILED logs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          COUNT=$(ls oci-log-*-FAILED.json 2>/dev/null | wc -l)
+          echo "Deleting $COUNT files:"
+          ls oci-log-*-FAILED.json
+          git rm -q oci-log-*-FAILED.json
+          git commit -m "cleanup failed ARM logs"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push
+          echo "Deleted $COUNT files"
