@@ -43,7 +43,7 @@ jobs:
         run: |
           set -o pipefail
           echo "no output yet" > oci_raw_output.txt
-          pip install oci-cli
+          pip install --user oci-cli
           mkdir -p ~/.oci
           echo "${{ secrets.OCI_CLI_KEY_CONTENT }}" > ~/.oci/oci_api_key.pem
           chmod 600 ~/.oci/oci_api_key.pem
@@ -69,12 +69,17 @@ jobs:
             exit 0
           fi
 
-          IMAGE_ID=$(timeout 60 oci compute image list --compartment-id "$COMPARTMENT_ID" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "VM.Standard.E2.1.Micro" --sort-by TIMECREATED --sort-order DESC --query "data[0].id" --raw-output)
+          IMAGE_ID=$(timeout 60 oci compute image list --compartment-id "$COMPARTMENT_ID" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "VM.Standard.E2.1.Micro" --sort-by TIMECREATED --sort-order DESC --query "data[0].id" --raw-output 2>/dev/null || true)
           echo "镜像: $IMAGE_ID"
+          if [ -z "$IMAGE_ID" ] || [ "$IMAGE_ID" = "null" ]; then
+            echo "ERROR: 未找到可用镜像 (IMAGE_ID 为空)，报错退出" | tee oci_raw_output.txt
+            echo "success=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
 
           DISCOVERED_ADS=$(timeout 60 oci iam availability-domain list --compartment-id "$COMPARTMENT_ID" 2>/dev/null | jq -r '.data[].name' 2>/dev/null || true)
           ADS=$(printf '%s\n%s\n' "$AD_NAME" "$DISCOVERED_ADS" | awk 'NF && !seen[$0]++')
-          echo "可用域轮试顺序:"
+          echo "自动获取的全部可用域，逐个轮试顺序:"
           echo "$ADS"
           : > oci_raw_output.txt
           SUCCESS=false
@@ -97,6 +102,11 @@ jobs:
               echo "创建成功: $AD"
               break
             fi
+            if echo "$OCI_OUTPUT" | grep -qi 'Out of host capacity'; then
+              echo "可用域 $AD Out of host capacity，换下一个可用域继续尝试"
+              continue
+            fi
+            echo "可用域 $AD 创建失败，换下一个可用域继续尝试"
           done
           if [ "$SUCCESS" = "true" ]; then
             echo "success=true" >> $GITHUB_OUTPUT
