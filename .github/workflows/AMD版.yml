@@ -1,7 +1,8 @@
 name: Try to Create OCI VM AMD版
+
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/12 * * * *"
   workflow_dispatch:
 
 env:
@@ -10,9 +11,14 @@ env:
   AD_NAME: "iJGm:AP-TOKYO-1-AD-1"
   OCI_CLI_REGION: "ap-tokyo-1"
 
+concurrency:
+  group: oci-amd-create
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       actions: write
@@ -32,16 +38,16 @@ jobs:
 
       - name: Setup OCI CLI and Try to Create AMD VM
         id: create_vm
+        timeout-minutes: 7
         continue-on-error: true
         run: |
           set -o pipefail
+          echo "no output yet" > oci_raw_output.txt
           pip install oci-cli
           mkdir -p ~/.oci
           echo "${{ secrets.OCI_CLI_KEY_CONTENT }}" > ~/.oci/oci_api_key.pem
           chmod 600 ~/.oci/oci_api_key.pem
-
           clean() { printf '%s' "$1" | tr -d '\r\n'; }
-
           {
             echo "[DEFAULT]"
             echo "user=$(clean "${{ secrets.OCI_CLI_USER }}")"
@@ -50,10 +56,9 @@ jobs:
             echo "key_file=~/.oci/oci_api_key.pem"
             echo "region=${{ env.OCI_CLI_REGION }}"
           } > ~/.oci/config
-
           echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
 
-          EXISTING=$(oci compute instance list \
+          EXISTING=$(timeout 60 oci compute instance list \
             --compartment-id "$COMPARTMENT_ID" --all \
             --query "data[?shape=='VM.Standard.E2.1.Micro' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'] | length(@)" \
             --raw-output 2>/dev/null || echo "0")
@@ -64,29 +69,36 @@ jobs:
             exit 0
           fi
 
-          IMAGE_ID=$(oci compute image list \
-            --compartment-id "$COMPARTMENT_ID" \
-            --operating-system "Canonical Ubuntu" \
-            --operating-system-version "24.04" \
-            --shape "VM.Standard.E2.1.Micro" \
-            --sort-by TIMECREATED --sort-order DESC \
-            --query "data[0].id" --raw-output)
-          echo "镜像 $IMAGE_ID"
+          IMAGE_ID=$(timeout 60 oci compute image list --compartment-id "$COMPARTMENT_ID" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "VM.Standard.E2.1.Micro" --sort-by TIMECREATED --sort-order DESC --query "data[0].id" --raw-output)
+          echo "镜像: $IMAGE_ID"
 
-          OCI_OUTPUT=$(oci compute instance launch \
-            --compartment-id "$COMPARTMENT_ID" \
-            --availability-domain "$AD_NAME" \
-            --shape "VM.Standard.E2.1.Micro" \
-            --subnet-id "$SUBNET_ID" \
-            --image-id "$IMAGE_ID" \
-            --ssh-authorized-keys-file "/home/runner/my_ssh_key.pub" \
-            --assign-public-ip true \
-            --display-name "coolify-vm-amd" \
-            --boot-volume-size-in-gbs 50 2>&1 || true)
-
-          printf '%s' "$OCI_OUTPUT" > oci_raw_output.txt
-
-          if echo "$OCI_OUTPUT" | grep -q '"lifecycle-state": "PROVISIONING"'; then
+          DISCOVERED_ADS=$(timeout 60 oci iam availability-domain list --compartment-id "$COMPARTMENT_ID" 2>/dev/null | jq -r '.data[].name' 2>/dev/null || true)
+          ADS=$(printf '%s\n%s\n' "$AD_NAME" "$DISCOVERED_ADS" | awk 'NF && !seen[$0]++')
+          echo "可用域轮试顺序:"
+          echo "$ADS"
+          : > oci_raw_output.txt
+          SUCCESS=false
+          for AD in $ADS; do
+            echo "----- 尝试可用域: $AD -----"
+            OCI_OUTPUT=$(timeout 120 oci compute instance launch \
+              --compartment-id "$COMPARTMENT_ID" \
+              --availability-domain "$AD" \
+              --shape "VM.Standard.E2.1.Micro" \
+              --subnet-id "$SUBNET_ID" \
+              --image-id "$IMAGE_ID" \
+              --ssh-authorized-keys-file "/home/runner/my_ssh_key.pub" \
+              --assign-public-ip true \
+              --display-name "coolify-vm-amd" \
+              --boot-volume-size-in-gbs 50 2>&1 || true)
+            printf '=== %s ===\n%s\n' "$AD" "$OCI_OUTPUT" >> oci_raw_output.txt
+            echo "$OCI_OUTPUT"
+            if echo "$OCI_OUTPUT" | grep -q '"lifecycle-state": "PROVISIONING"'; then
+              SUCCESS=true
+              echo "创建成功: $AD"
+              break
+            fi
+          done
+          if [ "$SUCCESS" = "true" ]; then
             echo "success=true" >> $GITHUB_OUTPUT
             exit 0
           else
@@ -94,27 +106,23 @@ jobs:
             exit 1
           fi
 
-      - name: Save log to 运行日志 folder
+      - name: Save log file
         if: always()
+        timeout-minutes: 2
         run: |
-          mkdir -p 运行日志
-          TS=$(date -u +%Y%m%d-%H%M%S)
-          if [ "${{ steps.create_vm.outputs.success }}" = "true" ]; then STATUS="SUCCESS";
-          elif [ "${{ steps.create_vm.outputs.success }}" = "skip" ]; then STATUS="SKIP";
-          else STATUS="FAILED"; fi
+          mkdir -p "运行日志"
+          [ -f oci_raw_output.txt ] || echo "no output" > oci_raw_output.txt
+          TS=$(date -u +%Y%m%d_%H%M%S)
+          STATUS="${{ steps.create_vm.outputs.success }}"
+          [ -n "$STATUS" ] || STATUS="false"
           LOGFILE="运行日志/oci-amd-log-${TS}-${STATUS}.json"
-          jq -n \
-            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg run "${{ github.run_id }}" \
-            --arg status "$STATUS" \
-            --rawfile output oci_raw_output.txt \
-            '{timestamp: $ts, run_id: $run, status: $status, output: $output}' \
-            > "$LOGFILE"
+          jq -n --arg ts "$TS" --arg status "$STATUS" --rawfile raw oci_raw_output.txt '{timestamp_utc:$ts,status:$status,raw_output:$raw}' > "$LOGFILE"
           echo "LOGFILE=$LOGFILE" >> $GITHUB_ENV
-          echo "Saved $LOGFILE"
+          cat "$LOGFILE"
 
       - name: Commit and push log
         if: always()
+        timeout-minutes: 3
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -125,6 +133,7 @@ jobs:
 
       - name: Disable workflow after success
         if: steps.create_vm.outputs.success == 'true'
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable "AMD版.yml" --repo "${{ github.repository }}"
