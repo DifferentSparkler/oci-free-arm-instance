@@ -1,64 +1,110 @@
-name: AMD版
+name: Try to Create OCI VM AMD版
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: '*/10 * * * *'
   workflow_dispatch:
+
+env:
+  COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID }}
+  SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
+  AD_NAME: "iJGm:AP-TOKYO-1-AD-1"
+  OCI_CLI_REGION: "ap-tokyo-1"
+  OCI_CLI_USER: ${{ secrets.OCI_USER_OCID }}
+  OCI_CLI_TENANCY: ${{ secrets.OCI_TENANCY_OCID }}
+  OCI_CLI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+  OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_PRIVATE_KEY }}
+  OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
-  create:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up SSH key
+        run: echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
 
       - name: Install OCI CLI
         run: pip install oci-cli
 
-      - name: Setup OCI config
+      - name: Create VM (AMD Free Tier)
+        id: create_vm
         run: |
-          mkdir -p ~/.oci
-          echo "${{ secrets.OCI_KEY }}" > ~/.oci/oci_api_key.pem
-          chmod 600 ~/.oci/oci_api_key.pem
-          cat > ~/.oci/config <<EOF
-          [DEFAULT]
-          user=${{ secrets.OCI_USER }}
-          fingerprint=${{ secrets.OCI_FINGERPRINT }}
-          tenancy=${{ secrets.OCI_TENANCY }}
-          region=${{ secrets.OCI_REGION }}
-          key_file=/home/runner/.oci/oci_api_key.pem
-          EOF
+          EXISTING=$(oci compute instance list --compartment-id "$COMPARTMENT_ID" --display-name "coolify-vm-amd" --query "data[?\"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'] | length(@)" --raw-output 2>/dev/null || echo "0")
+          echo "已存在实例数: $EXISTING"
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "实例已存在，跳过创建"
+            echo "success=skip" >> $GITHUB_OUTPUT
+            printf '实例已存在，跳过创建\n' > oci_raw_output.txt
+            exit 0
+          fi
 
-      - name: Try create AMD
+          IMAGE_ID=$(oci compute image list --compartment-id "$COMPARTMENT_ID" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "VM.Standard.E2.1.Micro" --sort-by TIMECREATED --sort-order DESC --query "data[0].id" --raw-output)
+          echo "镜像: $IMAGE_ID"
+
+          OCI_OUTPUT=$(oci compute instance launch \
+            --compartment-id "$COMPARTMENT_ID" \
+            --availability-domain "$AD_NAME" \
+            --shape "VM.Standard.E2.1.Micro" \
+            --subnet-id "$SUBNET_ID" \
+            --image-id "$IMAGE_ID" \
+            --ssh-authorized-keys-file "/home/runner/my_ssh_key.pub" \
+            --assign-public-ip true \
+            --display-name "coolify-vm-amd" \
+            --boot-volume-size-in-gbs 50 2>&1 || true)
+
+          printf '%s' "$OCI_OUTPUT" > oci_raw_output.txt
+          echo "$OCI_OUTPUT"
+
+          if echo "$OCI_OUTPUT" | grep -q '"lifecycle-state": "PROVISIONING"'; then
+            echo "success=true" >> $GITHUB_OUTPUT
+            exit 0
+          else
+            echo "success=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Save log file
+        if: always()
         run: |
-          set +e
-          mkdir -p 运行日志
-          DATE=$(TZ=Asia/Shanghai date '+%Y-%m-%d_%H%M%S')
-          LOG="运行日志/AMD版_$DATE.log"
-          {
-            echo "===== AMD $(TZ=Asia/Shanghai date) ====="
-            oci compute instance launch \
-              --availability-domain "${{ secrets.OCI_AD }}" \
-              --compartment-id "${{ secrets.OCI_TENANCY }}" \
-              --shape "VM.Standard.E2.1.Micro" \
-              --image-id "${{ secrets.OCI_IMAGE_AMD }}" \
-              --subnet-id "${{ secrets.OCI_SUBNET }}" \
-              --assign-public-ip true \
-              --display-name "amd-instance" \
-              --metadata '{"ssh_authorized_keys":"${{ secrets.SSH_KEY }}"}'
-            echo "exit:$?"
-          } > "$LOG" 2>&1
-          cat "$LOG"
+          mkdir -p "运行日志"
+          TS=$(date -u +%Y%m%d_%H%M%S)
+          if [ "${{ steps.create_vm.outputs.success }}" = "true" ]; then
+            STATUS="success"
+          elif [ "${{ steps.create_vm.outputs.success }}" = "skip" ]; then
+            STATUS="skip"
+          else
+            STATUS="failed"
+          fi
+          LOGFILE="运行日志/oci-amd-log-${TS}-${STATUS}.json"
+          RAW=$(cat oci_raw_output.txt 2>/dev/null || echo "no output")
+          jq -n \
+            --arg ts "$TS" \
+            --arg status "$STATUS" \
+            --arg raw "$RAW" \
+            '{timestamp_utc: $ts, status: $status, raw_output: $raw}' > "$LOGFILE"
+          echo "LOGFILE=$LOGFILE" >> $GITHUB_ENV
+          cat "$LOGFILE"
 
-      - name: Commit log
+      - name: Commit and push log
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add 运行日志/
-          git commit -m "AMD版 运行日志 $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')" || echo "no changes"
+          git add "$LOGFILE"
+          git diff --cached --quiet || git commit -m "chore: add $LOGFILE"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push
-          
+
+      - name: Disable workflow after success
+        if: steps.create_vm.outputs.success == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow disable "AMD版.yml" --repo "${{ github.repository }}"
