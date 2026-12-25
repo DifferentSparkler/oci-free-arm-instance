@@ -20,13 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
-      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
-      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
-      OCI_REGION: ${{ secrets.OCI_REGION }}
-      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
-      OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
-      OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_REGION: ap-tokyo-1          
+      OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID }}
+      SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
       GH_TOKEN: ${{ github.token }}
       SHAPE: VM.Standard.E2.1.Micro
       DISPLAY_NAME: coolify-vm-amd
@@ -48,18 +49,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/.oci
-          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+          printf '%s\n' "$OCI_CLI_KEY_CONTENT" > ~/.oci/oci_api_key.pem
           chmod 600 ~/.oci/oci_api_key.pem
           cat > ~/.oci/config <<EOF
           [DEFAULT]
-          user=$OCI_USER_OCID
-          fingerprint=$OCI_FINGERPRINT
-          tenancy=$OCI_TENANCY_OCID
+          user=$OCI_CLI_USER
+          fingerprint=$OCI_CLI_FINGERPRINT
+          tenancy=$OCI_CLI_TENANCY
           region=$OCI_REGION
           key_file=~/.oci/oci_api_key.pem
           EOF
           chmod 600 ~/.oci/config
-          printf '%s\n' "$OCI_SSH_PUBLIC_KEY" > "$RUNNER_TEMP/sshkey.pub"
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$RUNNER_TEMP/sshkey.pub"
           echo "区域: $OCI_REGION  形状: $SHAPE"
           oci iam region list --query 'data[].name' --raw-output >/dev/null
           echo "OCI 凭据校验通过"
@@ -68,29 +69,29 @@ jobs:
         run: |
           set -uo pipefail
           EXISTING=$(oci compute instance list \
-            --compartment-id "$OCI_COMPARTMENT_OCID" \
+            --compartment-id "$OCI_COMPARTMENT_ID" \
             --query "data[?shape=='$SHAPE' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'].{name:\"display-name\",state:\"lifecycle-state\",id:id}" \
             --raw-output 2>/tmp/list.err) || { cat /tmp/list.err; exit 1; }
           echo "现有 AMD 实例: $EXISTING"
-          if [ "$EXISTING" != "[]" ] && [ -n "$EXISTING" ]; then
+          if [ "$EXISTING" != "[]" ] && [ -n "$EXISTING" ] && [ "$EXISTING" != "null" ]; then
             echo "已存在 AMD 实例，跳过创建并停用本工作流。"
             gh api -X PUT "repos/${{ github.repository }}/actions/workflows/andykj-amd.yml/disable" || true
             exit 0
           fi
-          AD=$(oci iam availability-domain list --compartment-id "$OCI_TENANCY_OCID" --query 'data[0].name' --raw-output)
-          SUBNET=$(oci network subnet list --compartment-id "$OCI_COMPARTMENT_OCID" --lifecycle-state AVAILABLE --query 'data[0].id' --raw-output)
-          IMAGE=$(oci compute image list --compartment-id "$OCI_COMPARTMENT_OCID" --operating-system 'Canonical Ubuntu' --operating-system-version '24.04' --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
+          AD=$(oci iam availability-domain list --compartment-id "$OCI_CLI_TENANCY" --query 'data[0].name' --raw-output)
+          SUBNET="$OCI_SUBNET_ID"
+          IMAGE=$(oci compute image list --compartment-id "$OCI_COMPARTMENT_ID" --operating-system 'Canonical Ubuntu' --operating-system-version '24.04' --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
           echo "AD=$AD"
           echo "SUBNET=$SUBNET"
           echo "IMAGE=$IMAGE"
-          if [ -z "$AD" ] || [ -z "$SUBNET" ] || [ -z "$IMAGE" ]; then
+          if [ -z "$AD" ] || [ "$AD" = "null" ] || [ -z "$SUBNET" ] || [ "$SUBNET" = "null" ] || [ -z "$IMAGE" ] || [ "$IMAGE" = "null" ]; then
             echo "AD/子网/镜像解析失败"; exit 1
           fi
           for i in 1 2 3; do
             echo "=== 第 $i 次尝试 $(date -u '+%F %T UTC') ==="
             set +e
             OUT=$(oci compute instance launch \
-              --compartment-id "$OCI_COMPARTMENT_OCID" \
+              --compartment-id "$OCI_COMPARTMENT_ID" \
               --availability-domain "$AD" \
               --shape "$SHAPE" \
               --display-name "$DISPLAY_NAME" \
@@ -115,7 +116,7 @@ jobs:
               gh api -X PUT "repos/${{ github.repository }}/actions/workflows/andykj-amd.yml/disable" || true
               exit 0
             fi
-            if echo "$OUT" | grep -qiE 'Out of host capacity|OutOfCapacity|capacity'; then
+            if echo "$OUT" | grep -qiF 'Out of host capacity'; then
               echo "容量不足，等待下次定时重试。"
               [ $i -lt 3 ] && sleep 20
               continue
