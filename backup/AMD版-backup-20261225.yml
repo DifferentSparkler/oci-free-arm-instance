@@ -1,0 +1,64 @@
+name: AMD版
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install OCI CLI
+        run: pip install oci-cli
+
+      - name: Setup OCI config
+        run: |
+          mkdir -p ~/.oci
+          echo "${{ secrets.OCI_KEY }}" > ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/oci_api_key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=${{ secrets.OCI_USER }}
+          fingerprint=${{ secrets.OCI_FINGERPRINT }}
+          tenancy=${{ secrets.OCI_TENANCY }}
+          region=${{ secrets.OCI_REGION }}
+          key_file=/home/runner/.oci/oci_api_key.pem
+          EOF
+
+      - name: Try create AMD
+        run: |
+          set +e
+          mkdir -p 运行日志
+          DATE=$(TZ=Asia/Shanghai date '+%Y-%m-%d_%H%M%S')
+          LOG="运行日志/AMD版_$DATE.log"
+          {
+            echo "===== AMD $(TZ=Asia/Shanghai date) ====="
+            oci compute instance launch \
+              --availability-domain "${{ secrets.OCI_AD }}" \
+              --compartment-id "${{ secrets.OCI_TENANCY }}" \
+              --shape "VM.Standard.E2.1.Micro" \
+              --image-id "${{ secrets.OCI_IMAGE_AMD }}" \
+              --subnet-id "${{ secrets.OCI_SUBNET }}" \
+              --assign-public-ip true \
+              --display-name "amd-instance" \
+              --metadata '{"ssh_authorized_keys":"${{ secrets.SSH_KEY }}"}'
+            echo "exit:$?"
+          } > "$LOG" 2>&1
+          cat "$LOG"
+
+      - name: Commit log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add 运行日志/
+          git commit -m "AMD版 运行日志 $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')" || echo "no changes"
+          git push
+          
