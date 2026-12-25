@@ -1,0 +1,126 @@
+# andykj 教程流程（AMD 版）：定时 + 手动触发，用已有 Secrets 抢 OCI 免费 AMD 实例
+# 不新建密钥；成功后自动停用本工作流，避免重复创建。
+name: andykj AMD 抢机
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+
+concurrency:
+  group: oci-amd-create
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  create-amd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_REGION: ${{ secrets.OCI_REGION }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+      OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      SHAPE: VM.Standard.E2.1.Micro
+      DISPLAY_NAME: coolify-vm-amd
+      BOOT_VOLUME_GB: '50'
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 缓存 pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-oci-cli
+
+      - name: 安装 OCI CLI
+        run: pip install --quiet oci-cli
+
+      - name: 配置 OCI 凭据（已有 Secrets）
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/oci_api_key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
+          key_file=~/.oci/oci_api_key.pem
+          EOF
+          chmod 600 ~/.oci/config
+          printf '%s\n' "$OCI_SSH_PUBLIC_KEY" > "$RUNNER_TEMP/sshkey.pub"
+          echo "区域: $OCI_REGION  形状: $SHAPE"
+          oci iam region list --query 'data[].name' --raw-output >/dev/null
+          echo "OCI 凭据校验通过"
+
+      - name: 检查是否已有 AMD 实例并尝试创建
+        run: |
+          set -uo pipefail
+          EXISTING=$(oci compute instance list \
+            --compartment-id "$OCI_COMPARTMENT_OCID" \
+            --query "data[?shape=='$SHAPE' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'].{name:\"display-name\",state:\"lifecycle-state\",id:id}" \
+            --raw-output 2>/tmp/list.err) || { cat /tmp/list.err; exit 1; }
+          echo "现有 AMD 实例: $EXISTING"
+          if [ "$EXISTING" != "[]" ] && [ -n "$EXISTING" ]; then
+            echo "已存在 AMD 实例，跳过创建并停用本工作流。"
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/andykj-amd.yml/disable" || true
+            exit 0
+          fi
+          AD=$(oci iam availability-domain list --compartment-id "$OCI_TENANCY_OCID" --query 'data[0].name' --raw-output)
+          SUBNET=$(oci network subnet list --compartment-id "$OCI_COMPARTMENT_OCID" --lifecycle-state AVAILABLE --query 'data[0].id' --raw-output)
+          IMAGE=$(oci compute image list --compartment-id "$OCI_COMPARTMENT_OCID" --operating-system 'Canonical Ubuntu' --operating-system-version '24.04' --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC --query 'data[0].id' --raw-output)
+          echo "AD=$AD"
+          echo "SUBNET=$SUBNET"
+          echo "IMAGE=$IMAGE"
+          if [ -z "$AD" ] || [ -z "$SUBNET" ] || [ -z "$IMAGE" ]; then
+            echo "AD/子网/镜像解析失败"; exit 1
+          fi
+          for i in 1 2 3; do
+            echo "=== 第 $i 次尝试 $(date -u '+%F %T UTC') ==="
+            set +e
+            OUT=$(oci compute instance launch \
+              --compartment-id "$OCI_COMPARTMENT_OCID" \
+              --availability-domain "$AD" \
+              --shape "$SHAPE" \
+              --display-name "$DISPLAY_NAME" \
+              --image-id "$IMAGE" \
+              --subnet-id "$SUBNET" \
+              --assign-public-ip true \
+              --boot-volume-size-in-gbs "$BOOT_VOLUME_GB" \
+              --ssh-authorized-keys-file "$RUNNER_TEMP/sshkey.pub" 2>&1)
+            CODE=$?
+            set -e
+            echo "$OUT" | head -c 2000; echo
+            if [ $CODE -eq 0 ]; then
+              echo "创建成功"
+              mkdir -p 运行日志
+              LOG="运行日志/andykj-amd-success-$(date -u '+%Y%m%d-%H%M%S').log"
+              printf 'andykj AMD 创建成功 %s UTC\n%s\n' "$(date -u '+%F %T')" "$OUT" > "$LOG"
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git add "$LOG"
+              git commit -m 'andykj AMD 实例创建成功' || true
+              git push || true
+              gh api -X PUT "repos/${{ github.repository }}/actions/workflows/andykj-amd.yml/disable" || true
+              exit 0
+            fi
+            if echo "$OUT" | grep -qiE 'Out of host capacity|OutOfCapacity|capacity'; then
+              echo "容量不足，等待下次定时重试。"
+              [ $i -lt 3 ] && sleep 20
+              continue
+            fi
+            echo "非容量错误，退出。"
+            exit 1
+          done
+          echo "本次未抢到（容量不足），工作流保持启用，10 分钟后自动重试。"
