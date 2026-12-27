@@ -130,7 +130,7 @@ jobs:
             skip) RESULT="跳过"; REASON="已有AMD实例" ;;
             *)
               RESULT="失败"
-              if grep -qi 'Out of host capacity' oci_raw_output.txt; then REASON="容量不足-Out-of-host-capacity"
+              if grep -qi 'Out of host capacity' oci_raw_output.txt; then REASON="容量不足"
               elif grep -qiE 'LimitExceeded|service limit' oci_raw_output.txt; then REASON="达到服务限额"
               elif grep -qiE 'TooManyRequests|Too many requests' oci_raw_output.txt; then REASON="请求过于频繁"
               elif grep -qiE 'NotAuthorized|NotAuthenticated' oci_raw_output.txt; then REASON="认证或权限失败"
@@ -141,7 +141,7 @@ jobs:
               ;;
           esac
           REASON=$(printf '%s' "$REASON" | tr '/\\:*?"<>| ' '---------')
-          LOGFILE="运行日志/${RESULT}-${REASON}-${TS}北京时间.json"
+          LOGFILE="运行日志/${RESULT}-${REASON}-${TS}.json"
           jq -n --arg ts "$TS" --arg status "$STATUS" --arg result "$RESULT" --arg reason "$REASON" --rawfile raw oci_raw_output.txt '{timestamp_beijing:$ts,timezone:"Asia/Shanghai",status:$status,result:$result,reason:$reason,raw_output:$raw}' > "$LOGFILE"
           echo "LOGFILE=$LOGFILE" >> $GITHUB_ENV
           cat "$LOGFILE"
