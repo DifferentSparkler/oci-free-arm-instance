@@ -2,7 +2,7 @@ name: Try to Create OCI VM AMD版
 
 on:
   schedule:
-    - cron: "*/12 * * * *"
+    - cron: "3,15,27,39,51 * * * *"
   workflow_dispatch:
 
 env:
