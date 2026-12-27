@@ -62,7 +62,7 @@ jobs:
             --compartment-id "$COMPARTMENT_ID" --all \
             --query "data[?shape=='VM.Standard.E2.1.Micro' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'] | length(@)" \
             --raw-output 2>/dev/null || echo "ERROR")
-          if ! [[ "$EXISTING" =~ ^[0-9]+$ ]]; then echo "Cannot confirm existing AMD count ($EXISTING); not creating to avoid exceeding free tier."; echo "success=false" >> "$GITHUB_OUTPUT"; exit 0; elif [ "$EXISTING" -ge 2 ]; then
+          if ! [[ "$EXISTING" =~ ^[0-9]+$ ]]; then echo "Cannot confirm existing AMD count ($EXISTING); not creating to avoid exceeding free tier." | tee oci_raw_output.txt; echo "success=false" >> "$GITHUB_OUTPUT"; exit 0; elif [ "$EXISTING" -ge 2 ]; then
             echo "已有 AMD 实例 $EXISTING 台，跳过创建防重复"
             printf 'SKIP existing AMD count=%s' "$EXISTING" > oci_raw_output.txt
             echo "success=skip" >> $GITHUB_OUTPUT
@@ -122,11 +122,27 @@ jobs:
         run: |
           mkdir -p "运行日志"
           [ -f oci_raw_output.txt ] || echo "no output" > oci_raw_output.txt
-          TS=$(date -u +%Y%m%d_%H%M%S)
+          TS=$(TZ='Asia/Shanghai' date +%Y%m%d_%H%M%S)
           STATUS="${{ steps.create_vm.outputs.success }}"
           [ -n "$STATUS" ] || STATUS="false"
-          LOGFILE="运行日志/oci-amd-log-${TS}-${STATUS}.json"
-          jq -n --arg ts "$TS" --arg status "$STATUS" --rawfile raw oci_raw_output.txt '{timestamp_utc:$ts,status:$status,raw_output:$raw}' > "$LOGFILE"
+          case "$STATUS" in
+            true) RESULT="成功"; REASON="实例创建成功" ;;
+            skip) RESULT="跳过"; REASON="已有AMD实例" ;;
+            *)
+              RESULT="失败"
+              if grep -qi 'Out of host capacity' oci_raw_output.txt; then REASON="容量不足-Out-of-host-capacity"
+              elif grep -qiE 'LimitExceeded|service limit' oci_raw_output.txt; then REASON="达到服务限额"
+              elif grep -qiE 'TooManyRequests|Too many requests' oci_raw_output.txt; then REASON="请求过于频繁"
+              elif grep -qiE 'NotAuthorized|NotAuthenticated' oci_raw_output.txt; then REASON="认证或权限失败"
+              elif grep -q '未找到可用镜像' oci_raw_output.txt; then REASON="未找到可用镜像"
+              elif grep -q 'Cannot confirm existing' oci_raw_output.txt; then REASON="无法确认已有实例数量"
+              elif grep -q 'no output' oci_raw_output.txt; then REASON="无输出"
+              else REASON=$(sed -n 's/.*"code": *"\([^"]*\)".*/\1/p' oci_raw_output.txt | head -n 1); [ -n "$REASON" ] || REASON="未知原因"; fi
+              ;;
+          esac
+          REASON=$(printf '%s' "$REASON" | tr '/\\:*?"<>| ' '---------')
+          LOGFILE="运行日志/${RESULT}-${REASON}-${TS}北京时间.json"
+          jq -n --arg ts "$TS" --arg status "$STATUS" --arg result "$RESULT" --arg reason "$REASON" --rawfile raw oci_raw_output.txt '{timestamp_beijing:$ts,timezone:"Asia/Shanghai",status:$status,result:$result,reason:$reason,raw_output:$raw}' > "$LOGFILE"
           echo "LOGFILE=$LOGFILE" >> $GITHUB_ENV
           cat "$LOGFILE"
 
