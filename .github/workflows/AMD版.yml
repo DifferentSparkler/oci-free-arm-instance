@@ -56,13 +56,13 @@ jobs:
             echo "key_file=~/.oci/oci_api_key.pem"
             echo "region=${{ env.OCI_CLI_REGION }}"
           } > ~/.oci/config
-          echo "${{ secrets.SSH_PUBLIC_KEY }}" > /home/runner/my_ssh_key.pub
+          echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOFl19MuxsmCm7VKCHLOjFYOqX9C3niY8bgxUVB5DF80 hatch' > /home/runner/my_ssh_key.pub
 
           EXISTING=$(timeout 60 oci compute instance list \
             --compartment-id "$COMPARTMENT_ID" --all \
             --query "data[?shape=='VM.Standard.E2.1.Micro' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'] | length(@)" \
-            --raw-output 2>/dev/null || echo "0")
-          if [ "$EXISTING" != "0" ]; then
+            --raw-output 2>/dev/null || echo "ERROR")
+          if ! [[ "$EXISTING" =~ ^[0-9]+$ ]]; then echo "Cannot confirm existing AMD count ($EXISTING); not creating to avoid exceeding free tier."; echo "success=false" >> "$GITHUB_OUTPUT"; exit 0; elif [ "$EXISTING" -ge 2 ]; then
             echo "已有 AMD 实例 $EXISTING 台，跳过创建防重复"
             printf 'SKIP existing AMD count=%s' "$EXISTING" > oci_raw_output.txt
             echo "success=skip" >> $GITHUB_OUTPUT
@@ -93,7 +93,7 @@ jobs:
               --image-id "$IMAGE_ID" \
               --ssh-authorized-keys-file "/home/runner/my_ssh_key.pub" \
               --assign-public-ip true \
-              --display-name "coolify-vm-amd" \
+              --display-name "coolify-vm-amd2" \
               --boot-volume-size-in-gbs 50 2>&1 || true)
             printf '=== %s ===\n%s\n' "$AD" "$OCI_OUTPUT" >> oci_raw_output.txt
             echo "$OCI_OUTPUT"
@@ -142,7 +142,7 @@ jobs:
           git push
 
       - name: Disable workflow after success
-        if: steps.create_vm.outputs.success == 'true'
+        if: steps.create_vm.outputs.success == 'true' || steps.create_vm.outputs.success == 'skip'
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
